@@ -2003,16 +2003,25 @@ const searchResults = document.getElementById('searchResults');
 
 function getAllApps(){
   const list = [];
-  Object.keys(sectionApps).forEach(idx => {
+  const allowedSections = getAllowedIndexes(); // respeita o perfil logado (admin vê tudo)
+  Object.keys(sectionApps).forEach(idxStr => {
+    const idx = parseInt(idxStr, 10);
+    if(!allowedSections.includes(idx)) return;
+    const allowedSub = getAllowedSubcards(idx); // null = todos liberados
     const sectionName = titles[idx] || defaultTitles[idx];
     sectionApps[idx].forEach(app => {
+      if(allowedSub && !allowedSub.includes(app.name)) return;
       list.push({ ...app, section: sectionName });
     });
   });
-  Object.keys(sectionGroups).forEach(idx => {
+  Object.keys(sectionGroups).forEach(idxStr => {
+    const idx = parseInt(idxStr, 10);
+    if(!allowedSections.includes(idx)) return;
+    const allowedSub = getAllowedSubcards(idx); // null = todos liberados
     const sectionName = titles[idx] || defaultTitles[idx];
     sectionGroups[idx].forEach(group => {
       group.apps.forEach(app => {
+        if(allowedSub && !allowedSub.includes(app.name)) return;
         list.push({ ...app, section: sectionName + ' · ' + group.title });
       });
     });
