@@ -2119,6 +2119,8 @@ const ROLES = [
 const USERS_KEY = "dashboard_users";
 const PERMS_KEY = "dashboard_role_permissions";
 const SESSION_KEY = "dashboard_session";
+const LAST_ACTIVITY_KEY = "dashboard_last_activity";
+const INACTIVITY_LIMIT_MS = 30 * 60 * 1000; // 30 minutos
 
 function defaultUsers(){
   return [
@@ -2193,14 +2195,18 @@ function savePerms(perms){
   try{ localStorage.setItem(PERMS_KEY, JSON.stringify(perms)); }catch(e){}
   sheetsSet(PERMS_KEY, perms);
 }
+// A sessão usa sessionStorage (não localStorage) de propósito: sessionStorage é
+// automaticamente apagado quando a aba/navegador é fechado, então ao reabrir a
+// página o sistema sempre pede login de novo. Um F5 na mesma aba mantém a sessão.
 function loadSession(){
-  try{ return JSON.parse(localStorage.getItem(SESSION_KEY)); }catch(e){ return null; }
+  try{ return JSON.parse(sessionStorage.getItem(SESSION_KEY)); }catch(e){ return null; }
 }
 function saveSession(session){
-  try{ localStorage.setItem(SESSION_KEY, JSON.stringify(session)); }catch(e){}
+  try{ sessionStorage.setItem(SESSION_KEY, JSON.stringify(session)); }catch(e){}
 }
 function clearSession(){
-  try{ localStorage.removeItem(SESSION_KEY); }catch(e){}
+  try{ sessionStorage.removeItem(SESSION_KEY); }catch(e){}
+  try{ sessionStorage.removeItem(LAST_ACTIVITY_KEY); }catch(e){}
 }
 
 let currentUser = null;
@@ -2366,6 +2372,48 @@ function hideLogin(){
   appShell.style.display = '';
 }
 
+/* ---- Controle de inatividade (30 minutos) ---- */
+let inactivityTimer = null;
+let lastActivityTouch = 0;
+
+function touchActivity(){
+  const now = Date.now();
+  lastActivityTouch = now;
+  try{ sessionStorage.setItem(LAST_ACTIVITY_KEY, String(now)); }catch(e){}
+}
+
+function resetInactivityTimer(){
+  if(inactivityTimer) clearTimeout(inactivityTimer);
+  if(!currentUser) return;
+  inactivityTimer = setTimeout(handleInactivityTimeout, INACTIVITY_LIMIT_MS);
+}
+
+function stopInactivityTimer(){
+  if(inactivityTimer){ clearTimeout(inactivityTimer); inactivityTimer = null; }
+}
+
+function handleInactivityTimeout(){
+  clearSession();
+  currentUser = null;
+  stopInactivityTimer();
+  document.getElementById('loginUser').value = '';
+  document.getElementById('loginPass').value = '';
+  loginError.textContent = 'Sessão encerrada por inatividade (30 minutos). Faça login novamente.';
+  loginError.style.color = '';
+  showLogin();
+}
+
+// Qualquer interação do usuário reinicia o cronômetro de inatividade.
+// A escrita no sessionStorage é feita no máximo a cada 5s para não pesar.
+function onUserActivity(){
+  if(!currentUser) return;
+  resetInactivityTimer();
+  if(Date.now() - lastActivityTouch > 5000) touchActivity();
+}
+['mousemove','mousedown','keydown','touchstart','scroll','click'].forEach(evt => {
+  document.addEventListener(evt, onUserActivity, { passive: true });
+});
+
 function doLogin(username, password){
   const users = loadUsers();
   const user = users.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === password);
@@ -2375,6 +2423,8 @@ function doLogin(username, password){
   }
   currentUser = { username: user.username, role: user.role };
   saveSession(currentUser);
+  touchActivity();
+  resetInactivityTimer();
   loginError.textContent = '';
   hideLogin();
   afterLogin();
@@ -2405,8 +2455,8 @@ document.getElementById('loginResetLink').addEventListener('click', () => {
   try{
     localStorage.removeItem(USERS_KEY);
     localStorage.removeItem(PERMS_KEY);
-    localStorage.removeItem(SESSION_KEY);
   }catch(e){}
+  clearSession();
   loadUsers();
   loadPerms();
   document.getElementById('loginUser').value = 'admin';
@@ -2418,6 +2468,7 @@ document.getElementById('loginResetLink').addEventListener('click', () => {
 document.getElementById('logoutBtn').addEventListener('click', () => {
   clearSession();
   currentUser = null;
+  stopInactivityTimer();
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
   showLogin();
@@ -2625,11 +2676,21 @@ document.getElementById('savePermsBtn').addEventListener('click', () => {
   appOrders = loadAppOrders();
 
   const savedSession = loadSession();
-  if(savedSession && loadUsers().some(u => u.username === savedSession.username)){
+  let lastActivity = 0;
+  try{ lastActivity = parseInt(sessionStorage.getItem(LAST_ACTIVITY_KEY), 10) || 0; }catch(e){}
+  const idleTooLong = lastActivity && (Date.now() - lastActivity) > INACTIVITY_LIMIT_MS;
+
+  if(savedSession && !idleTooLong && loadUsers().some(u => u.username === savedSession.username)){
     currentUser = savedSession;
     hideLogin();
     afterLogin();
+    touchActivity();
+    resetInactivityTimer();
   }else{
+    if(idleTooLong){
+      clearSession();
+      loginError.textContent = 'Sessão encerrada por inatividade (30 minutos). Faça login novamente.';
+    }
     showLogin();
   }
   const loadingEl = document.getElementById('appLoading');
